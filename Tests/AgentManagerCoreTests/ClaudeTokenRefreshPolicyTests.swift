@@ -3,8 +3,10 @@ import XCTest
 
 /// The window-gate for the delegated `/status` refresh: `/status` anchors a
 /// brand-new 5h window when none is live, so a *background* refresh may only run
-/// while the last cached reading proves a window is already live. Anything
-/// user-initiated is explicit and always allowed.
+/// while the last cached reading proves a window is already live — unless the
+/// scheduler plans no ping for the account, in which case there is no anchor to
+/// protect and nothing else to renew the token. Anything user-initiated is
+/// explicit and always allowed.
 final class ClaudeTokenRefreshPolicyTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -51,5 +53,45 @@ final class ClaudeTokenRefreshPolicyTests: XCTestCase {
 
     func testBackgroundDeferredWithoutAnyReading() {
         XCTAssertFalse(ClaudeTokenRefresher.mayRefresh(userInitiated: false, lastReading: nil, now: now))
+    }
+
+    // MARK: - accounts with no scheduled pings
+
+    func testBackgroundAllowedWithoutLiveWindowWhenNothingIsScheduled() {
+        // No planned anchor to desync, and no scheduled ping to renew the
+        // token: deferring here would freeze usage until a manual Refresh.
+        XCTAssertTrue(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: nil, hasScheduledPings: false, now: now))
+        XCTAssertTrue(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: reading(primaryResetsIn: nil),
+            hasScheduledPings: false, now: now))
+        XCTAssertTrue(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: reading(primaryResetsIn: -3600),
+            hasScheduledPings: false, now: now))
+    }
+
+    func testBackgroundStillDeferredWhenPingsAreScheduled() {
+        // Saying so explicitly is the same as the default: never anchor.
+        XCTAssertFalse(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: nil, hasScheduledPings: true, now: now))
+        XCTAssertFalse(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: reading(primaryResetsIn: -3600),
+            hasScheduledPings: true, now: now))
+    }
+
+    func testScheduleIsOnlyConsultedWhenTheWindowCheckWouldDefer() {
+        // The question costs three file reads and a compiled week in the app,
+        // so it must not be asked when the answer can't matter.
+        var asked = 0
+        func scheduled() -> Bool { asked += 1; return true }
+        XCTAssertTrue(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: true, lastReading: nil, hasScheduledPings: scheduled(), now: now))
+        XCTAssertTrue(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: reading(primaryResetsIn: 3600),
+            hasScheduledPings: scheduled(), now: now))
+        XCTAssertEqual(asked, 0)
+        XCTAssertFalse(ClaudeTokenRefresher.mayRefresh(
+            userInitiated: false, lastReading: nil, hasScheduledPings: scheduled(), now: now))
+        XCTAssertEqual(asked, 1)
     }
 }

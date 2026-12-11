@@ -434,6 +434,17 @@ readings (`resets_at` is exact) and observed/scheduled anchor events
   dialog. Only an explicit user action (the Refresh button) may prompt. The
   read-via-`/usr/bin/security` path exists so the "Always Allow" grant binds to
   Apple's stable binary and survives app rebuilds — see `KeychainReadStrategy`.
+- **Background token refresh is gated by the schedule, not just the window.**
+  A delegated `/status` refresh can anchor a fresh 5h window, so a background
+  usage poll may only run one while the cached reading shows a live window
+  (`ClaudeTokenRefresher.mayRefresh`) — *if* the scheduler has a ping planned
+  for that account (`Scheduler.hasScheduledPings`). With nothing planned
+  (scheduler off, account excluded, no painted hours) there is no anchor to
+  protect and no scheduled ping to renew the token, so the gate would
+  deadlock — expired token ⇒ no reading ⇒ no proof of a live window ⇒ no
+  refresh — and usage froze until a manual Refresh; such an account is
+  refreshed regardless. Only the app's poll asks the schedule question; the
+  ping child's pre/postflight reads and the daemon keep the strict default.
 - **launchd GUI domain.** The scheduler agent is loaded in `gui/<uid>` (not a
   cron or system daemon) because Claude's creds live in the login keychain,
   reachable only from a GUI-session agent.

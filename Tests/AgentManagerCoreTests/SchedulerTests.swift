@@ -377,4 +377,38 @@ final class SchedulerTests: XCTestCase {
                        "stale-daemon healing must not re-register: \(fake.calls)")
         XCTAssertTrue(fake.calls.contains(["kickstart", "-k", "gui/501/\(LaunchAgentPlanner.schedulerLabel)"]))
     }
+
+    // MARK: - hasScheduledPings (the token-refresh gate's question)
+
+    /// Active scheduler + painted hours: the scheduled accounts have a planned
+    /// anchor; the excluded, disconnected and unknown ones don't.
+    func testHasScheduledPingsFollowsThePlan() throws {
+        let ws = try seed(connected: ["a1", "a2"], schedule: monSchedule())
+        let scheduler = makeScheduler(ws, FakeLaunchctl())
+        try SchedulerConfigStore(workspace: ws).save(SchedulerConfig(active: true))
+
+        XCTAssertTrue(scheduler.hasScheduledPings(accountID: "a1"))
+        XCTAssertTrue(scheduler.hasScheduledPings(accountID: "a2"))
+        XCTAssertFalse(scheduler.hasScheduledPings(accountID: "opt-out"))
+        XCTAssertFalse(scheduler.hasScheduledPings(accountID: "ghost"))
+        XCTAssertFalse(scheduler.hasScheduledPings(accountID: "nobody"))
+    }
+
+    /// The owner's case: scheduler switched on, but no hours painted — nothing
+    /// will ever fire, so there is no anchor to protect.
+    func testHasScheduledPingsIsFalseForAnEmptySchedule() throws {
+        let ws = try seed(connected: ["a1"], schedule: WorkSchedule())
+        try SchedulerConfigStore(workspace: ws).save(SchedulerConfig(active: true))
+        XCTAssertFalse(makeScheduler(ws, FakeLaunchctl()).hasScheduledPings(accountID: "a1"))
+    }
+
+    /// Painted hours mean nothing while the scheduler is off (or was never
+    /// switched on: a missing `scheduler.json` reads as inactive).
+    func testHasScheduledPingsIsFalseWhileInactive() throws {
+        let ws = try seed(connected: ["a1"], schedule: monSchedule())
+        let scheduler = makeScheduler(ws, FakeLaunchctl())
+        XCTAssertFalse(scheduler.hasScheduledPings(accountID: "a1"))
+        try SchedulerConfigStore(workspace: ws).save(SchedulerConfig(active: false))
+        XCTAssertFalse(scheduler.hasScheduledPings(accountID: "a1"))
+    }
 }

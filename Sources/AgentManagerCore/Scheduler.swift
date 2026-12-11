@@ -60,6 +60,26 @@ public struct Scheduler {
         try scheduleStore.load()
     }
 
+    /// Whether the resident scheduler has any ping planned for `accountID` —
+    /// i.e. whether there is a planned anchor a stray token refresh could
+    /// desync (`ClaudeTokenRefresher.mayRefresh`).
+    ///
+    /// Read from the same three files the daemon plans from, with the daemon's
+    /// own forgiving rules (`SchedulerDaemon`'s reload): an inactive scheduler,
+    /// an account that is excluded or not connected, or a schedule with no
+    /// painted hours all mean nothing will fire for it. Unreadable inputs read
+    /// as "nothing planned" for the same reason they make the daemon fire
+    /// nothing. The cheap checks run first; the week is only compiled for an
+    /// active scheduler and an eligible account.
+    public func hasScheduledPings(accountID: String) -> Bool {
+        guard configStore.load().active,
+              let ids = try? schedulableAccounts().map(\.id), ids.contains(accountID),
+              let schedule = try? scheduleStore.load()
+        else { return false }
+        let entries = LaunchAgentPlanner.entriesByAccount(accountIDs: ids, schedule: schedule)
+        return !entries[accountID, default: []].isEmpty
+    }
+
     // MARK: - plan (display)
 
     /// One weekday's plan for the scheduled accounts (pings + usage rotation),

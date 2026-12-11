@@ -29,14 +29,31 @@ public enum ClaudeTokenRefresher {
     /// reading or a missing/past `primaryResetsAt` reads as *not* live, so on any
     /// doubt we defer (never anchor) and let the next scheduled ping re-fresh the
     /// token instead.
+    ///
+    /// That deferral only makes sense while there *is* a next scheduled ping.
+    /// The gate exists to protect a planned anchor; an account the scheduler
+    /// plans nothing for has none, and nothing else will ever renew its token
+    /// — so the gate deadlocks: the token is expired, the cached reading can't
+    /// show a live window because reading usage needs the token, and usage
+    /// stays frozen until someone clicks Refresh (17 times in a month on the
+    /// owner's unscheduled default-login account, with a real window already
+    /// open in 15 of them). `hasScheduledPings` is that distinction: pass
+    /// whether the scheduler has any ping planned for this account
+    /// (`Scheduler.hasScheduledPings(accountID:)`). `false` lets a background
+    /// refresh through with no live window — the worst case is a window that
+    /// starts when the user is at the machine instead of at their first prompt,
+    /// with no planned anchor to desync. It defaults to `true` and is only
+    /// evaluated when the window check alone would defer, so a caller that
+    /// doesn't say still gets "never anchor".
     public static func mayRefresh(
         userInitiated: Bool,
         lastReading: UsageReading?,
+        hasScheduledPings: @autoclosure () -> Bool = true,
         now: Date = Date()) -> Bool
     {
         if userInitiated { return true }
-        guard let resets = lastReading?.primaryResetsAt else { return false }
-        return resets > now
+        if let resets = lastReading?.primaryResetsAt, resets > now { return true }
+        return !hasScheduledPings()
     }
 
     /// Everything that decides *where* a refresh runs, for one account: the

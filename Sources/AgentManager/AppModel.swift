@@ -835,9 +835,10 @@ final class AppModel {
                 throw userInitiated ? UsageFetchError.tokenDecodeFailed : UsageFetchError.keychainAccessDeferred
             }
             // Proactively refresh an expired token so we don't fire a doomed 401 —
-            // but a background refresh is gated (see `refreshClaudeToken`): when no
-            // window is live it returns nil rather than anchor one. If we can't get
-            // a fresh token without anchoring, keep cached usage instead of polling.
+            // but a background refresh is gated (see `refreshClaudeToken`): for an
+            // account with scheduled pings and no live window it returns nil
+            // rather than anchor one. If we can't get a fresh token without
+            // anchoring, keep cached usage instead of polling.
             if ClaudeCredentials.needsRefresh(credentials) {
                 guard let refreshed = await refreshClaudeToken(account, userInitiated: userInitiated) else {
                     throw userInitiated ? UsageFetchError.unauthorized : UsageFetchError.keychainAccessDeferred
@@ -851,7 +852,8 @@ final class AppModel {
             } catch UsageFetchError.unauthorized {
                 // Token may have just lapsed — one delegated refresh + retry. The
                 // refresh is window-gated, so on a background poll with no live
-                // window it's skipped and we keep cached usage rather than anchor.
+                // window (and pings scheduled for this account) it's skipped and
+                // we keep cached usage rather than anchor.
                 guard let refreshed = await refreshClaudeToken(account, userInitiated: userInitiated),
                       !ClaudeCredentials.needsRefresh(refreshed) else {
                     throw userInitiated ? UsageFetchError.unauthorized : UsageFetchError.keychainAccessDeferred
@@ -873,11 +875,17 @@ final class AppModel {
     private func refreshClaudeToken(_ account: Account, userInitiated: Bool) async -> ClaudeCredentials.Blob? {
         let id = account.id, now = Date()
         if !userInitiated, let until = claudeRefreshCooldownUntil[id], now < until { return nil }
-        // Never let a *background* `/status` refresh anchor a fresh window — only
-        // run it while one is already live, per the shared window-gate policy
-        // (see `ClaudeTokenRefresher.mayRefresh` for the full why + incident).
+        // Never let a *background* `/status` refresh anchor a fresh window ahead
+        // of a planned ping — only run it while one is already live, per the
+        // shared window-gate policy (see `ClaudeTokenRefresher.mayRefresh` for
+        // the full why + incident). An account the scheduler plans nothing for
+        // has no anchor to protect and nothing else to renew its token, so it
+        // is refreshed regardless; otherwise its usage would freeze until a
+        // manual Refresh.
         guard ClaudeTokenRefresher.mayRefresh(
-            userInitiated: userInitiated, lastReading: usageReadings[id], now: now)
+            userInitiated: userInitiated, lastReading: usageReadings[id],
+            hasScheduledPings: Scheduler(workspace: workspace).hasScheduledPings(accountID: id),
+            now: now)
         else { return nil }
 
         statusMessage = "\(account.label): refreshing token via Claude Code…"
