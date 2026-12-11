@@ -233,6 +233,9 @@ final class AppModel {
     /// Per-account cooldown before we'll ask the Claude CLI to refresh the token
     /// again, so an expired/revoked token can't make us spawn `claude` in a loop.
     private var claudeRefreshCooldownUntil: [String: Date] = [:]
+    /// Consecutive delegated refreshes per account that left the token expired —
+    /// what stretches the cooldown above (`ClaudeTokenRefresher.cooldown`).
+    private var claudeRefreshFailures: [String: Int] = [:]
     /// Background poller that services per-account refresh cadences.
     private var usageTimerTask: Task<Void, Never>?
     /// Background timer that re-runs the shared-config auto-reconcile on a daily
@@ -893,12 +896,16 @@ final class AppModel {
         let result = await offMain { ClaudeTokenRefresher.run(for: account, workspace: ws) }
 
         // One read to pick up the new token and judge freshness; back off 5 min on
-        // success, 30 s otherwise. Background reads stay no-UI.
+        // success, and 30 s doubling per consecutive failure otherwise
+        // (`ClaudeTokenRefresher.cooldown`). Background reads stay no-UI.
         let blob = account.effectiveKeychainService.flatMap {
             ClaudeCredentials.read(keychainService: $0, allowInteraction: userInitiated)
         }
         let fresh = !ClaudeCredentials.needsRefresh(blob)
-        claudeRefreshCooldownUntil[id] = now.addingTimeInterval(fresh ? 300 : 30)
+        let failures = fresh ? 0 : claudeRefreshFailures[id, default: 0] + 1
+        claudeRefreshFailures[id] = failures
+        claudeRefreshCooldownUntil[id] = now.addingTimeInterval(
+            ClaudeTokenRefresher.cooldown(consecutiveFailures: failures))
         AuditLog(workspace: workspace).append(
             accountID: id, action: "token.refresh", ok: fresh, detail: result.detail)
         return blob

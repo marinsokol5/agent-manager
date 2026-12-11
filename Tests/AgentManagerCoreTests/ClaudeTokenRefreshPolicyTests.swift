@@ -94,4 +94,21 @@ final class ClaudeTokenRefreshPolicyTests: XCTestCase {
             userInitiated: false, lastReading: nil, hasScheduledPings: scheduled(), now: now))
         XCTAssertEqual(asked, 1)
     }
+
+    // MARK: - cooldown between background refreshes
+
+    func testCooldownAfterSuccessIsFiveMinutes() {
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 0), 300)
+    }
+
+    func testCooldownDoublesPerConsecutiveFailureUpToAnHour() {
+        // One miss retries as fast as it always has; a login that can't be
+        // renewed must not keep the CLI running back to back.
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 1), 30)
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 2), 60)
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 3), 120)
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 7), 1920)
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 8), 3600)
+        XCTAssertEqual(ClaudeTokenRefresher.cooldown(consecutiveFailures: 500), 3600)
+    }
 }

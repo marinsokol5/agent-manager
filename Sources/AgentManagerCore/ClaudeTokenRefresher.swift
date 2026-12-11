@@ -56,6 +56,27 @@ public enum ClaudeTokenRefresher {
         return !hasScheduledPings()
     }
 
+    /// How long a caller that polls should wait before asking for another
+    /// *background* refresh of the same account, given how many refreshes in a
+    /// row have left its token expired (`0` = the last one worked).
+    ///
+    /// After a success: 5 minutes — the token is good for hours, this only
+    /// absorbs a credential that reads stale for a moment. After a failure:
+    /// 30 s, doubling per consecutive failure up to an hour. The first retry
+    /// stays quick because a single miss is usually the CLI being slow to
+    /// start; the growth matters because every attempt launches the real CLI
+    /// for up to its 30 s budget, and a login that can no longer be renewed
+    /// (revoked refresh token, credential left in place) would otherwise keep
+    /// one running back to back for as long as the user is at the machine —
+    /// since `mayRefresh` lets an unscheduled account refresh without a live
+    /// window, nothing else bounds that. A user-initiated refresh ignores the
+    /// cooldown entirely.
+    public static func cooldown(consecutiveFailures: Int) -> TimeInterval {
+        guard consecutiveFailures > 0 else { return 300 }
+        let doublings = min(consecutiveFailures - 1, 7) // 30 s · 2⁷ = 64 min, past the cap
+        return min(30 * TimeInterval(1 << doublings), 3600)
+    }
+
     /// Everything that decides *where* a refresh runs, for one account: the
     /// binary, the environment, and the working directory.
     ///
