@@ -34,6 +34,21 @@ public enum UsageReportRenderer {
             "Current week (all models)",
             remainingPercent: reading.secondaryRemainingPercent,
             resetsAt: reading.secondaryResetsAt, now: now, timeZone: timeZone, clockStyle: clockStyle, color: color))
+        if let credits = reading.credits {
+            lines.append("")
+            lines.append(style("Credits", .bold, color))
+            lines.append(credits.unlimited ? credits.amountText : "\(credits.amountText) left")
+        }
+        if let resets = reading.bankedResets {
+            lines.append("")
+            lines.append(style("Banked resets", .bold, color))
+            lines.append("\(resets.availableCount) available")
+            for expiry in resets.expiries where expiry > now {
+                if let text = formatReset(expiry, now: now, timeZone: timeZone, clockStyle: clockStyle, verb: "Expires") {
+                    lines.append(dim(text, color))
+                }
+            }
+        }
         return lines.joined(separator: "\n")
     }
 
@@ -84,6 +99,13 @@ public enum UsageReportRenderer {
                 if let resetStr = formatReset(reset(r), now: now, timeZone: timeZone, clockStyle: clockStyle, includeZone: false) {
                     line += "  " + dim("· \(resetStr)", color)
                 }
+                // Account-wide rather than per-window, so the same on both tables.
+                if let credits = r.reading?.credits {
+                    line += dim(" · \(credits.amountText) credits", color)
+                }
+                if let count = r.reading?.bankedResets?.availableCount {
+                    line += dim(" · \(count) banked reset\(count == 1 ? "" : "s")", color)
+                }
                 lines.append(line)
             } else {
                 lines.append("\(head)  " + dim("—  no data", color))
@@ -133,9 +155,11 @@ public enum UsageReportRenderer {
     /// "Resets Jun 26 at 4am (in 18h 5m) · Europe/Amsterdam". The clock style
     /// picks 12- vs 24-hour (12-hour round hours drop ":00"); the relative
     /// countdown mirrors the app and is omitted once the reset is in the past.
+    /// `verb` swaps the leading word for other dates ("Expires").
     static func formatReset(
         _ date: Date?, now: Date, timeZone: TimeZone = .current,
-        clockStyle: ClockStyle = .twelveHour, includeZone: Bool = true) -> String?
+        clockStyle: ClockStyle = .twelveHour, includeZone: Bool = true,
+        verb: String = "Resets") -> String?
     {
         guard let date else { return nil }
         var cal = Calendar(identifier: .gregorian)
@@ -147,8 +171,8 @@ public enum UsageReportRenderer {
         let zone = includeZone ? " · \(timeZone.identifier)" : ""
 
         let clock = cal.isDate(date, inSameDayAs: now)
-            ? "Resets \(time)"
-            : "Resets \(dayString(date, timeZone: timeZone)) at \(time)"
+            ? "\(verb) \(time)"
+            : "\(verb) \(dayString(date, timeZone: timeZone)) at \(time)"
         return clock + relative + zone
     }
 

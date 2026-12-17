@@ -237,7 +237,11 @@ design follows from them.
   schedules around), and `lastResolvedFire` (the latest fire whose cloud-routine
   run is accounted for, so it can't be reconciled twice), rewritten every tick
   (plus `scheduler.lock`, its flock file).
-- `usage.json`, `usage-ratelimit.json` — cached readings / 429 backoff.
+- `usage.json`, `usage-ratelimit.json` — cached readings / 429 backoff. A
+  Codex reading can also carry `credits` and `bankedResets` (`UsageExtras.swift`).
+  Both come from the `wham/usage` body; only the resets' expiry dates need a
+  second, best-effort GET (`/wham/rate-limit-reset-credits`). Never call its
+  `/consume` sibling: it spends the user's reset.
 - `keychain-grants.json` — which Keychain services the `/usr/bin/security` read
   path is verified-granted for, shared app ↔ CLI ↔ daemon so background reads in
   any of them stay silent (see `KeychainGrantStore`).

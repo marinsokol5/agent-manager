@@ -129,6 +129,80 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(reading.secondaryResetsAt, Date(timeIntervalSince1970: 1782392410)) // float epoch
     }
 
+    func testCodexUsageDecodeReadsCreditsAndBankedResets() throws {
+        // Real wham/usage fields: the balance is a decimal string.
+        let json = """
+        {"rate_limit":{"primary_window":{"used_percent":100,"reset_at":1797496498}},
+         "credits":{"has_credits":true,"unlimited":false,"balance":"62810.2828930000"},
+         "rate_limit_reset_credits":{"available_count":1,"applicable_available_count":1}}
+        """
+        let reading = try CodexUsageFetcher.decodeForTesting(Data(json.utf8))
+        XCTAssertEqual(reading.credits?.amountText, "62,810")
+        XCTAssertEqual(reading.bankedResets, BankedResets(availableCount: 1))
+    }
+
+    func testCodexUsageDecodeOmitsAbsentCreditsAndResets() throws {
+        for extras in [
+            "",
+            #","credits":null,"rate_limit_reset_credits":null"#,
+            #","credits":{"has_credits":false,"unlimited":false,"balance":"0"},"rate_limit_reset_credits":{"available_count":0}"#,
+        ] {
+            let reading = try CodexUsageFetcher.decodeForTesting(Data("{\"rate_limit\":{}\(extras)}".utf8))
+            XCTAssertNil(reading.credits)
+            XCTAssertNil(reading.bankedResets)
+        }
+        let unlimited = try CodexUsageFetcher.decodeForTesting(
+            Data(#"{"credits":{"has_credits":true,"unlimited":true,"balance":null}}"#.utf8))
+        XCTAssertEqual(unlimited.credits?.amountText, "Unlimited")
+    }
+
+    func testCodexResetExpiriesKeepOnlyAvailableOnes() throws {
+        // Real rate-limit-reset-credits shape (microsecond timestamps).
+        let json = """
+        {"credits":[
+          {"status":"available","expires_at":"2026-12-26T05:22:15.295545Z"},
+          {"status":"redeemed","expires_at":"2026-12-20T05:22:15.295545Z"},
+          {"status":"available","expires_at":null}],
+         "available_count":2}
+        """
+        let expiries = try XCTUnwrap(CodexUsageFetcher.decodeResetExpiries(Data(json.utf8)))
+        XCTAssertEqual(expiries.count, 1)
+        XCTAssertEqual(expiries[0].timeIntervalSince1970, 1_798_262_535, accuracy: 1)
+        XCTAssertNil(CodexUsageFetcher.decodeResetExpiries(Data("{}".utf8)))
+    }
+
+    func testBankedResetExpiryCacheRefetchesOnCountChangeAndAge() async {
+        let cache = BankedResetExpiryCache()
+        let now = Date(timeIntervalSince1970: 1_797_487_000)
+        let expiry = now.addingTimeInterval(86_400)
+        await cache.store([expiry], accountID: "a", count: 1, now: now)
+        let fresh = await cache.expiries(accountID: "a", count: 1, now: now.addingTimeInterval(300))
+        XCTAssertEqual(fresh, [expiry])
+        let granted = await cache.expiries(accountID: "a", count: 2, now: now)
+        XCTAssertNil(granted)
+        let aged = await cache.expiries(
+            accountID: "a", count: 1, now: now.addingTimeInterval(BankedResetExpiryCache.maxAge))
+        XCTAssertNil(aged)
+        // A failure is remembered too, but for less long.
+        await cache.store(nil, accountID: "a", count: 1, now: now)
+        let failed = await cache.expiries(accountID: "a", count: 1, now: now.addingTimeInterval(300))
+        XCTAssertEqual(failed, [])
+        let retry = await cache.expiries(
+            accountID: "a", count: 1, now: now.addingTimeInterval(BankedResetExpiryCache.failureMaxAge))
+        XCTAssertNil(retry)
+    }
+
+    func testCachedReadingWithoutCreditsStillDecodes() throws {
+        // usage.json written by a version that predates credits.
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let old = #"{"fetchedAt":"2026-12-17T05:58:52Z","primaryUsedPercent":100,"secondaryUsedPercent":93}"#
+        let reading = try decoder.decode(UsageReading.self, from: Data(old.utf8))
+        XCTAssertEqual(reading.primaryUsedPercent, 100)
+        XCTAssertNil(reading.credits)
+        XCTAssertNil(reading.bankedResets)
+    }
+
     func testCodexAccountIdComesFromJWTClaimNotUserId() {
         // ChatGPT-Account-Id must be the JWT's chatgpt_account_id claim. Build a
         // synthetic unsigned JWT carrying it (no real token in tests).
@@ -404,6 +478,25 @@ final class ParsingTests: XCTestCase {
         XCTAssertTrue(out.contains("50% left"))
         XCTAssertFalse(out.contains("used"))
         XCTAssertFalse(out.contains("\u{1B}[")) // no ANSI when color is off
+    }
+
+    func testUsageRendererShowsCreditsAndBankedResets() {
+        let now = Date(timeIntervalSince1970: 1_797_487_000)
+        let account = Account(
+            id: "codex-ms55", label: "Codex", provider: .codex, home: "/tmp/x",
+            status: .connected, keychainService: nil)
+        let reading = UsageReading(
+            primaryUsedPercent: 100, primaryResetsAt: nil, secondaryUsedPercent: 93, secondaryResetsAt: nil,
+            credits: UsageCredits(balance: 62810.28),
+            bankedResets: BankedResets(availableCount: 1, expiries: [now.addingTimeInterval(9 * 86_400)]),
+            fetchedAt: now)
+        let detail = UsageReportRenderer.render(account: account, reading: reading, now: now, color: false)
+        XCTAssertTrue(detail.contains("Credits\n62,810 left"))
+        XCTAssertTrue(detail.contains("Banked resets\n1 available\nExpires "))
+        XCTAssertTrue(detail.contains("(in 9d 0h)"))
+        let table = UsageReportRenderer.renderCompact(
+            [.init(account: account, reading: reading)], window: .session, now: now, color: false)
+        XCTAssertTrue(table.hasSuffix(" · 62,810 credits · 1 banked reset"))
     }
 
     func testUsageRendererCompactPreservesCallerOrderAndHandlesGaps() {

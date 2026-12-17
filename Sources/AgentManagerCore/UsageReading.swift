@@ -13,6 +13,11 @@ public struct UsageReading: Codable, Sendable, Equatable {
     public let secondaryUsedPercent: Int?
     /// When the secondary window resets.
     public let secondaryResetsAt: Date?
+    /// Prepaid credits left, when the provider reports any (Codex only).
+    public let credits: UsageCredits?
+    /// Usage-limit resets banked on the account, when the provider reports any
+    /// (Codex only).
+    public let bankedResets: BankedResets?
     /// Wall-clock time this reading was fetched.
     public let fetchedAt: Date
 
@@ -21,13 +26,26 @@ public struct UsageReading: Codable, Sendable, Equatable {
         primaryResetsAt: Date?,
         secondaryUsedPercent: Int?,
         secondaryResetsAt: Date?,
+        credits: UsageCredits? = nil,
+        bankedResets: BankedResets? = nil,
         fetchedAt: Date = Date())
     {
         self.primaryUsedPercent = primaryUsedPercent
         self.primaryResetsAt = primaryResetsAt
         self.secondaryUsedPercent = secondaryUsedPercent
         self.secondaryResetsAt = secondaryResetsAt
+        self.credits = credits
+        self.bankedResets = bankedResets
         self.fetchedAt = fetchedAt
+    }
+
+    /// The same reading with the banked resets' expiry dates filled in (they
+    /// come from a second request — see `CodexUsageFetcher`).
+    func withBankedResets(_ resets: BankedResets?) -> UsageReading {
+        UsageReading(
+            primaryUsedPercent: primaryUsedPercent, primaryResetsAt: primaryResetsAt,
+            secondaryUsedPercent: secondaryUsedPercent, secondaryResetsAt: secondaryResetsAt,
+            credits: credits, bankedResets: resets, fetchedAt: fetchedAt)
     }
 
     public var primaryRemainingPercent: Int? { primaryUsedPercent.map { 100 - $0 } }

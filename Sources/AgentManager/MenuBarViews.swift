@@ -185,6 +185,20 @@ struct IndividualMenuView: View {
                     title: "Weekly", subtitle: "7-day window",
                     remaining: problem == nil ? reading?.effectiveSecondaryRemainingPercent() : nil,
                     resetsAt: problem == nil ? reading?.secondaryResetsAt : nil)
+                // Only for accounts that have them, so a Claude popover or a
+                // credit-less Codex one keeps its two windows and nothing else.
+                if let credits = reading?.credits {
+                    UsageFactRow(
+                        title: "Credits",
+                        value: problem != nil ? nil
+                            : credits.unlimited ? credits.amountText : "\(credits.amountText) left")
+                }
+                if let resets = reading?.bankedResets {
+                    UsageFactRow(
+                        title: "Banked resets",
+                        value: problem == nil ? "\(resets.availableCount) available" : nil,
+                        caption: problem == nil ? Self.expiryText(resets) : nil)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.top, 12)
@@ -204,6 +218,14 @@ struct IndividualMenuView: View {
         }
         .frame(width: 300)
         .menuBarPopoverBackground()
+    }
+
+    /// "expires in 9d 7h", or "next expires in …" when several are banked.
+    private static func expiryText(_ resets: BankedResets) -> String? {
+        UsageReading.resetCountdown(to: resets.nextExpiry()).map {
+            (resets.availableCount > 1 ? "next " : "")
+                + $0.replacingOccurrences(of: "resets ", with: "expires ")
+        }
     }
 
     private var header: some View {
@@ -267,6 +289,33 @@ private struct UsageWindowRow: View {
             UsageBar(fraction: remaining.map { Double($0) / 100 } ?? 0, warning: (remaining ?? 100) <= 20)
             if let countdown = UsageReading.resetCountdown(to: resetsAt) {
                 Text(countdown)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+}
+
+/// A labeled amount that isn't a share of a window, so it gets no bar: title +
+/// value, styled like `UsageWindowRow`'s top line, with an optional caption.
+private struct UsageFactRow: View {
+    let title: String
+    let value: String?
+    var caption: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Text(value ?? "—")
+                    .font(.system(size: 12.5, weight: value == nil ? .regular : .semibold))
+                    .foregroundStyle(value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    .monospacedDigit()
+            }
+            if let caption {
+                Text(caption)
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
             }

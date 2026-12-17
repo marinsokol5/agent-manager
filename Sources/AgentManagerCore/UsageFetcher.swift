@@ -374,7 +374,10 @@ public enum CodexUsageFetcher {
         switch http.statusCode {
         case 200:
             await gate.recordSuccess(accountID: account.id)
-            return try decodeResponse(data)
+            let reading = try decodeResponse(data)
+            return await addingResetExpiries(
+                to: reading, usageRequest: request, accountID: account.id,
+                userInitiated: userInitiated, log: log)
         case 401, 403:
             throw classifyRejection(
                 statusCode: http.statusCode,
@@ -392,6 +395,66 @@ public enum CodexUsageFetcher {
             throw UsageFetchError.rateLimited(retryAfter: until)
         default:
             throw UsageFetchError.serverError(http.statusCode)
+        }
+    }
+
+    private static let resetCreditsPath = "/rate-limit-reset-credits"
+
+    /// The usage body only *counts* banked resets; their expiry dates live at
+    /// `/wham/rate-limit-reset-credits`, which the CLI reads when its "Usage
+    /// limit resets" menu opens. Read-only: the sibling `…/consume` spends a
+    /// reset and must never be called from here.
+    ///
+    /// Skipped when nothing is banked, and reused from `BankedResetExpiryCache`
+    /// otherwise (an explicit refresh always asks). Best-effort by design: any
+    /// failure leaves the count without dates, never fails the usage read, and
+    /// stays out of the rate-limit gate, which guards the usage endpoint.
+    private static func addingResetExpiries(
+        to reading: UsageReading,
+        usageRequest: URLRequest,
+        accountID: String,
+        userInitiated: Bool,
+        log: NetworkLog?) async -> UsageReading
+    {
+        guard let resets = reading.bankedResets, let usageURL = usageRequest.url else { return reading }
+        let count = resets.availableCount
+        let cache = BankedResetExpiryCache.shared
+        if !userInitiated, let known = await cache.expiries(accountID: accountID, count: count) {
+            return reading.withBankedResets(BankedResets(availableCount: count, expiries: known))
+        }
+
+        // Same host, token and headers as the usage request it follows.
+        var request = usageRequest
+        request.url = URL(string: usageURL.deletingLastPathComponent().absoluteString
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/")) + resetCreditsPath)
+        request.timeoutInterval = 10
+        let result: (Data, URLResponse)?
+        if let log {
+            result = try? await log.perform(request, accountID: accountID)
+        } else {
+            result = try? await URLSession.shared.data(for: request)
+        }
+        var expiries: [Date]?
+        if let (data, response) = result, (response as? HTTPURLResponse)?.statusCode == 200 {
+            expiries = decodeResetExpiries(data)
+        }
+        await cache.store(expiries, accountID: accountID, count: count)
+        return reading.withBankedResets(BankedResets(availableCount: count, expiries: expiries ?? []))
+    }
+
+    /// Expiry dates of the resets still available, or `nil` for a body we don't
+    /// recognize. `expires_at` is absent on a reset that never lapses.
+    static func decodeResetExpiries(_ data: Data) -> [Date]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let credits = root["credits"] as? [[String: Any]]
+        else { return nil }
+        return credits.compactMap { credit in
+            if let status = credit["status"] as? String, status.lowercased() != "available" { return nil }
+            switch credit["expires_at"] {
+            case let s as String: return parseLastRefresh(s)
+            case let d as Double: return Date(timeIntervalSince1970: d)
+            default: return nil
+            }
         }
     }
 
@@ -530,7 +593,30 @@ public enum CodexUsageFetcher {
             primaryUsedPercent: usedPercent(from: primary),
             primaryResetsAt: resetAt(from: primary),
             secondaryUsedPercent: usedPercent(from: secondary),
-            secondaryResetsAt: resetAt(from: secondary))
+            secondaryResetsAt: resetAt(from: secondary),
+            credits: credits(from: root["credits"] as? [String: Any]),
+            bankedResets: bankedResets(from: root["rate_limit_reset_credits"] as? [String: Any]))
+    }
+
+    /// Credits as the CLI's `/status` reports them: nothing unless the account
+    /// has some (`has_credits`), and `balance` is a decimal *string* on the wire.
+    private static func credits(from object: [String: Any]?) -> UsageCredits? {
+        guard let object, object["has_credits"] as? Bool == true else { return nil }
+        if object["unlimited"] as? Bool == true { return UsageCredits(balance: nil, unlimited: true) }
+        let balance: Double?
+        switch object["balance"] {
+        case let s as String: balance = Double(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        case let d as Double: balance = d
+        default: balance = nil
+        }
+        guard let balance, balance.isFinite else { return nil }
+        return UsageCredits(balance: balance)
+    }
+
+    /// Count of banked usage-limit resets; `nil` when there are none to show.
+    private static func bankedResets(from object: [String: Any]?) -> BankedResets? {
+        guard let count = object?["available_count"] as? Int, count > 0 else { return nil }
+        return BankedResets(availableCount: count)
     }
 
     /// `used_percent` tolerating Int, Double, or a numeric String. OpenAI

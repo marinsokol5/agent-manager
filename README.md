@@ -59,6 +59,8 @@ signed in as a different email is refused.
 
 Track each account's usage from the menu bar (
 individual menu bar entries or one collapsed) or from the CLI (`am usage`).
+For Codex accounts, both also show the credits left and any banked usage-limit
+resets with their expiry dates.
 
 <table align="center">
   <tr>
