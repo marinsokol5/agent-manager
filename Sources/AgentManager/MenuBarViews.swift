@@ -192,7 +192,8 @@ struct IndividualMenuView: View {
                         title: "Credits",
                         value: problem != nil ? nil
                             : credits.unlimited ? credits.amountText : "\(credits.amountText) left",
-                        caption: problem == nil ? account.creditsExpireOn?.expiryText() : nil)
+                        caption: problem == nil ? account.creditsExpireOn?.expiryCountdown() : nil)
+                        .help(account.creditsExpireOn?.expiryText() ?? "")
                 }
                 if let resets = reading?.bankedResets {
                     UsageFactRow(
@@ -305,7 +306,7 @@ private struct UsageFactRow: View {
     var caption: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))

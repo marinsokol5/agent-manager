@@ -73,7 +73,7 @@ struct EditAgentSheet: View {
                                     .labelsHidden()
                                     .disabled(!creditsExpire)
                             }
-                            Text("OpenAI doesn't report this date, so enter it here to see it next to your credits.")
+                            Text("OpenAI doesn't report this date, so enter it here. Credits count as expired from 00:00 that day.")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

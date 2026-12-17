@@ -103,22 +103,24 @@ public struct CalendarDay: RawRepresentable, Codable, Sendable, Equatable {
         return f.date(from: rawValue).flatMap { f.string(from: $0) == rawValue ? $0 : nil }
     }
 
-    /// Whole days from `now`'s day to this one; negative once it has passed.
-    func daysAway(now: Date, timeZone: TimeZone) -> Int? {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        return date(timeZone: timeZone).flatMap {
-            calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: $0).day
+    /// "expires Dec 31 (in 13d 9h)" / "expired Dec 31". The day is *exclusive*:
+    /// credits that expire on Dec 31 are gone from its first minute, so this
+    /// counts down to midnight at the end of Dec 30.
+    /// `countdown: false` drops the "(in …)" for the compact table.
+    public func expiryText(now: Date = Date(), timeZone: TimeZone = .current, countdown: Bool = true) -> String {
+        let day = shortText(timeZone: timeZone)
+        guard let left = UsageReading.resetCountdown(to: date(timeZone: timeZone), now: now) else {
+            return "expired \(day)"
         }
+        return "expires \(day)" + (countdown ? " (\(left.replacingOccurrences(of: "resets ", with: "")))" : "")
     }
 
-    /// "expires Dec 31 (in 14d)" / "expires today" / "expired Dec 31".
-    /// `countdown: false` drops the "(in 14d)" for the compact table.
-    public func expiryText(now: Date = Date(), timeZone: TimeZone = .current, countdown: Bool = true) -> String {
-        guard let days = daysAway(now: now, timeZone: timeZone) else { return "expires \(rawValue)" }
-        if days < 0 { return "expired \(shortText(timeZone: timeZone))" }
-        if days == 0 { return "expires today" }
-        return "expires \(shortText(timeZone: timeZone))" + (countdown ? " (in \(days)d)" : "")
+    /// "expires in 13d 9h", worded like the windows' "resets in …" so the
+    /// popover's rows read alike; "expired Dec 31" once the day has started.
+    public func expiryCountdown(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        UsageReading.resetCountdown(to: date(timeZone: timeZone), now: now)?
+            .replacingOccurrences(of: "resets ", with: "expires ")
+            ?? expiryText(now: now, timeZone: timeZone)
     }
 
     /// "Dec 31".

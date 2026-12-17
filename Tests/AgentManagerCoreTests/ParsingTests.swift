@@ -499,17 +499,20 @@ final class ParsingTests: XCTestCase {
         XCTAssertTrue(table.hasSuffix(" · 62,810 credits · 1 banked reset"))
     }
 
-    func testCalendarDayExpiryTextCountsDaysInTheGivenZone() throws {
+    func testCalendarDayExpiryCountsDownToTheStartOfTheDay() throws {
         let day = try XCTUnwrap(CalendarDay(rawValue: "2026-12-31"))
         let taipei = TimeZone(identifier: "Asia/Taipei")!
         let honolulu = TimeZone(identifier: "Pacific/Honolulu")!
         let now = Date(timeIntervalSince1970: 1_797_487_000) // Dec 17 13:56 Taipei, Dec 16 in Honolulu
-        XCTAssertEqual(day.expiryText(now: now, timeZone: taipei), "expires Dec 31 (in 14d)")
-        XCTAssertEqual(day.expiryText(now: now, timeZone: honolulu), "expires Dec 31 (in 15d)")
+        XCTAssertEqual(day.expiryText(now: now, timeZone: taipei), "expires Dec 31 (in 13d 10h)")
+        XCTAssertEqual(day.expiryText(now: now, timeZone: honolulu), "expires Dec 31 (in 14d 4h)")
         XCTAssertEqual(day.expiryText(now: now, timeZone: taipei, countdown: false), "expires Dec 31")
-        let onTheDay = try XCTUnwrap(day.date(timeZone: taipei)).addingTimeInterval(20 * 3600)
-        XCTAssertEqual(day.expiryText(now: onTheDay, timeZone: taipei), "expires today")
-        XCTAssertEqual(day.expiryText(now: onTheDay.addingTimeInterval(86_400), timeZone: taipei), "expired Dec 31")
+        XCTAssertEqual(day.expiryCountdown(now: now, timeZone: taipei), "expires in 13d 10h")
+        // Exclusive: still running in the last minute of Dec 30, gone at midnight.
+        let midnight = try XCTUnwrap(day.date(timeZone: taipei))
+        XCTAssertEqual(day.expiryCountdown(now: midnight.addingTimeInterval(-60), timeZone: taipei), "expires in 1m")
+        XCTAssertEqual(day.expiryCountdown(now: midnight, timeZone: taipei), "expired Dec 31")
+        XCTAssertEqual(day.expiryText(now: midnight, timeZone: taipei), "expired Dec 31")
         for bad in ["", "2026-13-01", "2026-02-30", "2026-2-3", "soon"] {
             XCTAssertNil(CalendarDay(rawValue: bad), bad)
         }
@@ -537,7 +540,7 @@ final class ParsingTests: XCTestCase {
             primaryUsedPercent: 100, primaryResetsAt: nil, secondaryUsedPercent: 93, secondaryResetsAt: nil,
             credits: UsageCredits(balance: 62810.28), fetchedAt: now)
         let detail = UsageReportRenderer.render(account: account, reading: reading, now: now, timeZone: tz, color: false)
-        XCTAssertTrue(detail.contains("62,810 left\nExpires Dec 31 (in 14d)"))
+        XCTAssertTrue(detail.contains("62,810 left\nExpires Dec 31 (in 13d 10h)"))
         let table = UsageReportRenderer.renderCompact(
             [.init(account: account, reading: reading)], window: .session, now: now, timeZone: tz, color: false)
         XCTAssertTrue(table.hasSuffix(" · 62,810 credits (expires Dec 31)"))
