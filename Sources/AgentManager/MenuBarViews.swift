@@ -191,7 +191,8 @@ struct IndividualMenuView: View {
                     UsageFactRow(
                         title: "Credits",
                         value: problem != nil ? nil
-                            : credits.unlimited ? credits.amountText : "\(credits.amountText) left")
+                            : credits.unlimited ? credits.amountText : "\(credits.amountText) left",
+                        caption: problem == nil ? account.creditsExpireOn?.expiryText() : nil)
                 }
                 if let resets = reading?.bankedResets {
                     UsageFactRow(

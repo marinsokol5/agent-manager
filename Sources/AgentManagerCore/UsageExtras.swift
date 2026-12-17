@@ -78,3 +78,61 @@ actor BankedResetExpiryCache {
         entries[accountID] = Entry(count: count, expiries: expiries, storedAt: now)
     }
 }
+
+/// A calendar day with no time or zone, stored as "2026-12-31". Used for the
+/// credits expiry the user types in (`Account.creditsExpireOn`): a stored
+/// instant would slide to the day before when the Mac changes time zone.
+public struct CalendarDay: RawRepresentable, Codable, Sendable, Equatable {
+    public let rawValue: String
+
+    /// `nil` unless `rawValue` is a real "yyyy-MM-dd" day.
+    public init?(rawValue: String) {
+        self.rawValue = rawValue
+        guard date() != nil else { return nil }
+    }
+
+    /// The day `date` falls on in `timeZone`.
+    public init(_ date: Date, timeZone: TimeZone = .current) {
+        rawValue = Self.formatter("yyyy-MM-dd", timeZone).string(from: date)
+    }
+
+    /// Midnight at the start of this day in `timeZone`.
+    public func date(timeZone: TimeZone = .current) -> Date? {
+        let f = Self.formatter("yyyy-MM-dd", timeZone)
+        // Round-trip so "2026-2-3" or trailing text isn't quietly accepted.
+        return f.date(from: rawValue).flatMap { f.string(from: $0) == rawValue ? $0 : nil }
+    }
+
+    /// Whole days from `now`'s day to this one; negative once it has passed.
+    func daysAway(now: Date, timeZone: TimeZone) -> Int? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return date(timeZone: timeZone).flatMap {
+            calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: $0).day
+        }
+    }
+
+    /// "expires Dec 31 (in 14d)" / "expires today" / "expired Dec 31".
+    /// `countdown: false` drops the "(in 14d)" for the compact table.
+    public func expiryText(now: Date = Date(), timeZone: TimeZone = .current, countdown: Bool = true) -> String {
+        guard let days = daysAway(now: now, timeZone: timeZone) else { return "expires \(rawValue)" }
+        if days < 0 { return "expired \(shortText(timeZone: timeZone))" }
+        if days == 0 { return "expires today" }
+        return "expires \(shortText(timeZone: timeZone))" + (countdown ? " (in \(days)d)" : "")
+    }
+
+    /// "Dec 31".
+    func shortText(timeZone: TimeZone = .current) -> String {
+        date(timeZone: timeZone).map { Self.formatter("MMM d", timeZone).string(from: $0) } ?? rawValue
+    }
+
+    private static func formatter(_ format: String, _ timeZone: TimeZone) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = timeZone
+        f.dateFormat = format
+        f.isLenient = false
+        return f
+    }
+}

@@ -626,11 +626,14 @@ final class AppModel {
         reload()
     }
 
-    func updateAccount(_ account: Account, label: String, color: String, usageRefreshSeconds: Int?) {
+    func updateAccount(
+        _ account: Account, label: String, color: String, usageRefreshSeconds: Int?, creditsExpireOn: CalendarDay?)
+    {
         guard var current = accounts.first(where: { $0.id == account.id }) else { return }
         current.label = label.isEmpty ? current.label : label
         current.color = color
         current.usageRefreshSeconds = usageRefreshSeconds
+        current.creditsExpireOn = creditsExpireOn
         try? store.upsert(current)
         statusMessage = "updated \(current.label)"
         reload()

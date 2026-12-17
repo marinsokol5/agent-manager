@@ -14,6 +14,8 @@ struct EditAgentSheet: View {
     @State private var colorHex: String
     /// `-1` = use app default (1 min); `0` = manual only; else interval seconds.
     @State private var refreshSeconds: Int
+    @State private var creditsExpire: Bool
+    @State private var creditsExpiry: Date
     @State private var loginSource: AccountLoginSource
     @State private var errorText: String?
     @State private var saving = false
@@ -24,6 +26,8 @@ struct EditAgentSheet: View {
         _label = State(initialValue: account.label)
         _colorHex = State(initialValue: account.color)
         _refreshSeconds = State(initialValue: account.usageRefreshSeconds ?? -1)
+        _creditsExpire = State(initialValue: account.creditsExpireOn != nil)
+        _creditsExpiry = State(initialValue: account.creditsExpireOn?.date() ?? Date())
         _loginSource = State(initialValue: account.loginSource)
     }
 
@@ -59,6 +63,23 @@ struct EditAgentSheet: View {
                     .pickerStyle(.menu)
                     .fixedSize()
                 }
+                // Only Codex accounts report credits (`UsageReading.credits`).
+                if account.provider == .codex {
+                    row("Credits") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Toggle("Expire on", isOn: $creditsExpire)
+                                DatePicker("Expiry date", selection: $creditsExpiry, displayedComponents: .date)
+                                    .labelsHidden()
+                                    .disabled(!creditsExpire)
+                            }
+                            Text("OpenAI doesn't report this date, so enter it here to see it next to your credits.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
 
             if let errorText {
@@ -90,7 +111,8 @@ struct EditAgentSheet: View {
             account,
             label: label.trimmingCharacters(in: .whitespaces),
             color: colorHex,
-            usageRefreshSeconds: refreshSeconds == -1 ? nil : refreshSeconds)
+            usageRefreshSeconds: refreshSeconds == -1 ? nil : refreshSeconds,
+            creditsExpireOn: creditsExpire ? CalendarDay(creditsExpiry) : nil)
         guard loginSource != account.loginSource else { dismiss(); return }
         saving = true
         errorText = nil

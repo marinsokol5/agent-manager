@@ -105,6 +105,10 @@ public struct Account: Codable, Sendable, Identifiable, Equatable {
     /// `nil` → the app default (`defaultUsageRefreshSeconds`, 5 min); `0` →
     /// manual only (no auto-refresh); any positive value → that interval.
     public var usageRefreshSeconds: Int?
+    /// The day this account's prepaid credits lapse, entered by the user in the
+    /// Edit sheet: the usage response gives a balance but no expiry date. Shown
+    /// next to `UsageReading.credits`, never used to decide anything.
+    public var creditsExpireOn: CalendarDay?
     /// Where this account's login lives (see `AccountLoginSource`). Omitted
     /// from `accounts.json` while `.managed`, so every inventory written before
     /// this existed re-encodes byte-identically until the user picks the
@@ -143,6 +147,7 @@ public struct Account: Codable, Sendable, Identifiable, Equatable {
         pinned: Bool = true,
         excludedFromScheduling: Bool = false,
         usageRefreshSeconds: Int? = nil,
+        creditsExpireOn: CalendarDay? = nil,
         loginSource: AccountLoginSource = .managed,
         createdAt: Date = Date(),
         lastVerifiedAt: Date? = nil)
@@ -161,6 +166,7 @@ public struct Account: Codable, Sendable, Identifiable, Equatable {
         self.pinned = pinned
         self.excludedFromScheduling = excludedFromScheduling
         self.usageRefreshSeconds = usageRefreshSeconds
+        self.creditsExpireOn = creditsExpireOn
         self.loginSource = loginSource
         self.createdAt = createdAt
         self.lastVerifiedAt = lastVerifiedAt
@@ -202,6 +208,8 @@ public struct Account: Codable, Sendable, Identifiable, Equatable {
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? true
         excludedFromScheduling = try c.decodeIfPresent(Bool.self, forKey: .excludedFromScheduling) ?? false
         usageRefreshSeconds = try c.decodeIfPresent(Int.self, forKey: .usageRefreshSeconds)
+        // A hand-edited, malformed day costs only itself, not the inventory.
+        creditsExpireOn = (try? c.decodeIfPresent(CalendarDay.self, forKey: .creditsExpireOn)) ?? nil
         // Forgiving: absent *or* unrecognized (a value from a newer build) reads
         // as `.managed`, never as a failed inventory load.
         loginSource = (try? c.decodeIfPresent(AccountLoginSource.self, forKey: .loginSource)) ?? .managed
@@ -214,7 +222,7 @@ public struct Account: Codable, Sendable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, label, color, provider, home, sourceHome, rank, reservedHours, status
         case identityEmail, keychainService, pinned, excludedFromScheduling, usageRefreshSeconds
-        case loginSource, createdAt, lastVerifiedAt
+        case creditsExpireOn, loginSource, createdAt, lastVerifiedAt
     }
 
     /// Mirrors what the synthesized encoder wrote before `loginSource` existed
@@ -236,6 +244,7 @@ public struct Account: Codable, Sendable, Identifiable, Equatable {
         try c.encode(pinned, forKey: .pinned)
         try c.encode(excludedFromScheduling, forKey: .excludedFromScheduling)
         try c.encodeIfPresent(usageRefreshSeconds, forKey: .usageRefreshSeconds)
+        try c.encodeIfPresent(creditsExpireOn, forKey: .creditsExpireOn)
         if loginSource != .managed { try c.encode(loginSource, forKey: .loginSource) }
         try c.encode(createdAt, forKey: .createdAt)
         try c.encodeIfPresent(lastVerifiedAt, forKey: .lastVerifiedAt)

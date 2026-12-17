@@ -499,6 +499,50 @@ final class ParsingTests: XCTestCase {
         XCTAssertTrue(table.hasSuffix(" · 62,810 credits · 1 banked reset"))
     }
 
+    func testCalendarDayExpiryTextCountsDaysInTheGivenZone() throws {
+        let day = try XCTUnwrap(CalendarDay(rawValue: "2026-12-31"))
+        let taipei = TimeZone(identifier: "Asia/Taipei")!
+        let honolulu = TimeZone(identifier: "Pacific/Honolulu")!
+        let now = Date(timeIntervalSince1970: 1_797_487_000) // Dec 17 13:56 Taipei, Dec 16 in Honolulu
+        XCTAssertEqual(day.expiryText(now: now, timeZone: taipei), "expires Dec 31 (in 14d)")
+        XCTAssertEqual(day.expiryText(now: now, timeZone: honolulu), "expires Dec 31 (in 15d)")
+        XCTAssertEqual(day.expiryText(now: now, timeZone: taipei, countdown: false), "expires Dec 31")
+        let onTheDay = try XCTUnwrap(day.date(timeZone: taipei)).addingTimeInterval(20 * 3600)
+        XCTAssertEqual(day.expiryText(now: onTheDay, timeZone: taipei), "expires today")
+        XCTAssertEqual(day.expiryText(now: onTheDay.addingTimeInterval(86_400), timeZone: taipei), "expired Dec 31")
+        for bad in ["", "2026-13-01", "2026-02-30", "2026-2-3", "soon"] {
+            XCTAssertNil(CalendarDay(rawValue: bad), bad)
+        }
+    }
+
+    func testCreditsExpiryRoundTripsAndABadOneIsDropped() throws {
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        var account = Account(id: "codex-ms55", label: "Codex", provider: .codex, home: "/tmp/x")
+        XCTAssertFalse(String(decoding: try encoder.encode(account), as: UTF8.self).contains("creditsExpireOn"))
+        account.creditsExpireOn = CalendarDay(rawValue: "2026-12-31")
+        let json = String(decoding: try encoder.encode(account), as: UTF8.self)
+        XCTAssertTrue(json.contains(#""creditsExpireOn":"2026-12-31""#))
+        XCTAssertEqual(try decoder.decode(Account.self, from: Data(json.utf8)).creditsExpireOn, account.creditsExpireOn)
+        let bad = json.replacingOccurrences(of: "2026-12-31", with: "someday")
+        XCTAssertNil(try decoder.decode(Account.self, from: Data(bad.utf8)).creditsExpireOn)
+    }
+
+    func testUsageRendererShowsEnteredCreditsExpiry() {
+        let now = Date(timeIntervalSince1970: 1_797_487_000)
+        let tz = TimeZone(identifier: "Asia/Taipei")!
+        let account = Account(
+            id: "codex-ms55", label: "Codex", provider: .codex, home: "/tmp/x", status: .connected,
+            creditsExpireOn: CalendarDay(rawValue: "2026-12-31"))
+        let reading = UsageReading(
+            primaryUsedPercent: 100, primaryResetsAt: nil, secondaryUsedPercent: 93, secondaryResetsAt: nil,
+            credits: UsageCredits(balance: 62810.28), fetchedAt: now)
+        let detail = UsageReportRenderer.render(account: account, reading: reading, now: now, timeZone: tz, color: false)
+        XCTAssertTrue(detail.contains("62,810 left\nExpires Dec 31 (in 14d)"))
+        let table = UsageReportRenderer.renderCompact(
+            [.init(account: account, reading: reading)], window: .session, now: now, timeZone: tz, color: false)
+        XCTAssertTrue(table.hasSuffix(" · 62,810 credits (expires Dec 31)"))
+    }
+
     func testUsageRendererCompactPreservesCallerOrderAndHandlesGaps() {
         func acct(_ id: String) -> Account {
             Account(id: id, label: id, provider: .claude, home: "/tmp/\(id)", status: .connected, keychainService: "s")

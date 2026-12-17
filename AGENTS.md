@@ -61,6 +61,14 @@ assembles a real `.app` bundle (the app binary, `am`, and `am-wake-helper` in
 codesigns it with a local dev identity so Keychain grants survive rebuilds
 (`CODESIGN_ID` overrides the identity).
 
+**Shipping a change.** Commit, push, and install the build on the maintainer's
+Mac: `make build CONFIG=release VARIANT=prod CODESIGN_FLAGS="--options runtime
+--timestamp"`, then `rsync -a --delete .build/AgentManager.app/
+/Applications/AgentManager.app/` and restart the app (the scheduler and wake
+daemons relaunch themselves). Don't cut or propose a public GitHub/Homebrew
+release (`make publish`) unless asked: the maintainer stopped caring about
+public releases on 2026-12-17.
+
 **Build variants (dev vs prod).** So a locally built app can run *alongside* the
 released one without colliding on bundle ID, launchd labels, workspace, or the
 macOS background-item (BTM) records they feed, the build is variant-scoped:
@@ -208,7 +216,9 @@ design follows from them.
   marks an account whose home is the provider's default login; the key
   is omitted while `managed` (`Account.encode(to:)`), so inventories that
   predate it re-encode byte-identically, and a missing or unknown value
-  decodes as `managed`.
+  decodes as `managed`. Optional `creditsExpireOn` ("2026-12-31", a
+  `CalendarDay`) is the user-entered expiry of a Codex account's credits,
+  display only: the API reports no date.
 - `schedule.json` — painted work hours + window length + planner knobs
   (parallel lanes, minimum budget-slice length, and the optional
   `firstPingOfDayOnly` mode — keep only each account's earliest ping per

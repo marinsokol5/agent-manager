@@ -60,7 +60,8 @@ signed in as a different email is refused.
 Track each account's usage from the menu bar (
 individual menu bar entries or one collapsed) or from the CLI (`am usage`).
 For Codex accounts, both also show the credits left and any banked usage-limit
-resets with their expiry dates.
+resets with their expiry dates. OpenAI doesn't report when credits expire, so
+you can enter that date yourself (Agents → Edit → Credits).
 
 <table align="center">
   <tr>

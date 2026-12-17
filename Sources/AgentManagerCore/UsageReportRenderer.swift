@@ -38,6 +38,9 @@ public enum UsageReportRenderer {
             lines.append("")
             lines.append(style("Credits", .bold, color))
             lines.append(credits.unlimited ? credits.amountText : "\(credits.amountText) left")
+            if let expiry = account.creditsExpireOn?.expiryText(now: now, timeZone: timeZone) {
+                lines.append(dim(expiry.prefix(1).uppercased() + expiry.dropFirst(), color))
+            }
         }
         if let resets = reading.bankedResets {
             lines.append("")
@@ -101,7 +104,10 @@ public enum UsageReportRenderer {
                 }
                 // Account-wide rather than per-window, so the same on both tables.
                 if let credits = r.reading?.credits {
-                    line += dim(" · \(credits.amountText) credits", color)
+                    let expiry = r.account.creditsExpireOn.map {
+                        " (\($0.expiryText(now: now, timeZone: timeZone, countdown: false)))"
+                    } ?? ""
+                    line += dim(" · \(credits.amountText) credits\(expiry)", color)
                 }
                 if let count = r.reading?.bankedResets?.availableCount {
                     line += dim(" · \(count) banked reset\(count == 1 ? "" : "s")", color)
